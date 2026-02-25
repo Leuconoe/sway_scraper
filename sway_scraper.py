@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import argparse
+import csv
 import hashlib
 import json
 import mimetypes
@@ -324,6 +325,7 @@ def download_one(
     out_dir: Path,
     referer: str,
     timeout: int,
+    retries: int = 3,
 ) -> dict[str, object]:
     idx, kind, url = item
     result: dict[str, object] = {
@@ -336,42 +338,60 @@ def download_one(
         "sha256": "",
         "content_type": "",
         "error": "",
+        "attempts": 0,
     }
     req_url = tweak_image_quality(url) if kind == "image" else url
     headers = {"User-Agent": USER_AGENT, "Referer": referer}
+    attempt_errors: list[str] = []
 
-    try:
-        response = session.get(req_url, headers=headers, timeout=timeout, stream=True)
-        if response.status_code >= 400:
-            result["error"] = f"HTTP {response.status_code}"
+    for attempt in range(1, retries + 2):
+        result["attempts"] = attempt
+        try:
+            response = session.get(req_url, headers=headers, timeout=timeout, stream=True)
+            if response.status_code >= 400:
+                attempt_errors.append(f"attempt {attempt}: HTTP {response.status_code}")
+                response.close()
+                if attempt <= retries:
+                    time.sleep(min(2 ** (attempt - 1), 4))
+                    continue
+                result["error"] = "; ".join(attempt_errors)
+                return result
+
+            content_type = response.headers.get("content-type", "")
+            result["content_type"] = content_type
+            file_name = file_name_for(req_url, idx, kind, content_type)
+            kind_folder = f"{kind}s" if kind != "unknown" else "unknowns"
+            kind_dir = out_dir / kind_folder
+            kind_dir.mkdir(parents=True, exist_ok=True)
+            target = kind_dir / f"{idx:04d}_{file_name}"
+
+            hasher = hashlib.sha256()
+            total = 0
+            with target.open("wb") as handle:
+                for chunk in response.iter_content(chunk_size=1024 * 64):
+                    if not chunk:
+                        continue
+                    handle.write(chunk)
+                    hasher.update(chunk)
+                    total += len(chunk)
+
+            response.close()
+            result["status"] = "ok"
+            result["file"] = str(target)
+            result["bytes"] = total
+            result["sha256"] = hasher.hexdigest()
+            result["error"] = ""
+            return result
+        except requests.RequestException as exc:
+            attempt_errors.append(f"attempt {attempt}: {exc}")
+            if attempt <= retries:
+                time.sleep(min(2 ** (attempt - 1), 4))
+                continue
+            result["error"] = "; ".join(attempt_errors)
             return result
 
-        content_type = response.headers.get("content-type", "")
-        result["content_type"] = content_type
-        file_name = file_name_for(req_url, idx, kind, content_type)
-        kind_folder = f"{kind}s" if kind != "unknown" else "unknowns"
-        kind_dir = out_dir / kind_folder
-        kind_dir.mkdir(parents=True, exist_ok=True)
-        target = kind_dir / f"{idx:04d}_{file_name}"
-
-        hasher = hashlib.sha256()
-        total = 0
-        with target.open("wb") as handle:
-            for chunk in response.iter_content(chunk_size=1024 * 64):
-                if not chunk:
-                    continue
-                handle.write(chunk)
-                hasher.update(chunk)
-                total += len(chunk)
-
-        result["status"] = "ok"
-        result["file"] = str(target)
-        result["bytes"] = total
-        result["sha256"] = hasher.hexdigest()
-        return result
-    except requests.RequestException as exc:
-        result["error"] = str(exc)
-        return result
+    result["error"] = "; ".join(attempt_errors)
+    return result
 
 
 def should_dedupe_url(mode: str) -> bool:
@@ -592,6 +612,25 @@ def process_one_sway(
     results.sort(key=lambda row: as_int(row.get("index"), default=0))
 
     log_json = sway_dir / "result_log.json"
+    failed_csv_path = sway_dir / "failed_files.csv"
+    failed_csv = ""
+    failed_rows = [row for row in results if row.get("status") == "failed"]
+    if failed_rows:
+        with failed_csv_path.open("w", encoding="utf-8", newline="") as handle:
+            writer = csv.writer(handle)
+            writer.writerow(["index", "kind", "url", "error"])
+            for row in failed_rows:
+                writer.writerow(
+                    [
+                        as_int(row.get("index"), default=0),
+                        str(row.get("kind") or ""),
+                        str(row.get("url") or ""),
+                        str(row.get("error") or ""),
+                    ]
+                )
+        failed_csv = str(failed_csv_path)
+    elif failed_csv_path.exists():
+        failed_csv_path.unlink()
 
     story_title = str(story_settings.get("PageTitle") or lookup_id)
     export_word_result: dict[str, object]
@@ -622,6 +661,8 @@ def process_one_sway(
         "download_jobs": len(jobs),
         "results": results,
     }
+    if failed_csv:
+        log_payload["failed_files_csv"] = failed_csv
     log_json.write_text(json.dumps(log_payload, ensure_ascii=False, indent=2), encoding="utf-8")
 
     ok_count = sum(1 for row in results if row.get("status") == "ok")
@@ -640,6 +681,7 @@ def process_one_sway(
         "video_candidates": sum(1 for kind, _ in candidates if kind == "video"),
         "word_export": export_word_result,
         "log": str(log_json),
+        "failed_csv": failed_csv,
     }
 
 
@@ -678,6 +720,9 @@ def main() -> int:
             if isinstance(export_info, dict):
                 print(f"  -> Word export: {export_info.get('status')} {export_info.get('reason') or ''}")
             print(f"  -> Log: {summary.get('log')}")
+            failed_csv = str(summary.get("failed_csv") or "")
+            if failed_csv:
+                print(f"  -> Failed CSV: {failed_csv}")
             print(f"  -> Folder: {summary['folder']}")
         except Exception as exc:  # noqa: BLE001
             print(f"  -> ERROR: {exc}")

@@ -10,7 +10,9 @@ For Korean documentation, see [README.md](README.md).
 - Per-Sway output folder: `date_title_lookupId`
 - Korean titles preserved in folder names (unsafe path characters only sanitized)
 - Duplicate prevention across runs: URL and/or content hash
+- Download resilience: up to 3 retries for request failures (including HTTP 504)
 - Logging: per-Sway `result_log.json`, batch `run_summary.json`
+- Failure list: `failed_files.csv` (created only when failures exist)
 
 ## Quick Start
 
@@ -68,12 +70,14 @@ output/
     exports/
       <title>.docx   # if export allowed
     result_log.json
+    failed_files.csv # only when there are failed downloads
   download_index.json
   run_summary.json
 ```
 
 - `download_index.json`: global dedupe index
 - `result_log.json`: per-Sway download/export result
+- `failed_files.csv`: per-Sway failed item list in CSV (only when failures exist)
 - `run_summary.json`: batch execution summary
 
 ## Notes

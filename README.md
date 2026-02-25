@@ -10,7 +10,9 @@
 - 저장 구조: Sway별 폴더(`날짜_제목_lookupId`)로 분리
 - 파일명 처리: 한글 제목 보존, 경로 위험 문자만 치환
 - 중복 방지: URL/해시 기반(`--dedupe none|url|hash|both`)
+- 다운로드 복구: HTTP 504 포함 요청 실패 시 최대 3회 재시도
 - 로그: Sway 단위 `result_log.json`, 실행 단위 `run_summary.json`
+- 실패 목록: `failed_files.csv`(실패가 있을 때만 생성)
 
 ## 빠른 시작
 
@@ -68,12 +70,14 @@ output/
     exports/
       <title>.docx   # export 허용 시
     result_log.json
+    failed_files.csv # 실패가 있을 때만 생성
   download_index.json
   run_summary.json
 ```
 
 - `download_index.json`: 전체 중복 인덱스
 - `result_log.json`: Sway별 다운로드/내보내기 결과
+- `failed_files.csv`: Sway별 실패 목록(CSV, 실패 건 존재 시에만 생성)
 - `run_summary.json`: 실행 요약
 
 ## 참고

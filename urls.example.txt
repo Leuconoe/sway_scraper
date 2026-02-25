@@ -1,0 +1,3 @@
+# Public sample Sway URLs
+https://sway.cloud.microsoft/howtosway_ko-KR
+https://sway.cloud.microsoft/universe_cheatsheet_ko-KR
